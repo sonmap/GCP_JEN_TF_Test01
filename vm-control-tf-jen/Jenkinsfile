@@ -1,0 +1,100 @@
+// VM 시작·종료 웹페이지 배포
+// Jenkins 자격증명 (Secret file)
+//   vm-control-tfvars : terraform.tfvars 내용
+//   GCP 서비스 계정 키 : Jenkins가 GCP VM이 아닐 때만. ID를 GCP_KEY_CREDENTIAL에 입력
+
+def withGcp(Closure body) {
+    def files = [file(credentialsId: 'vm-control-tfvars', variable: 'TFVARS')]
+    if (params.GCP_KEY_CREDENTIAL) {
+        files << file(credentialsId: params.GCP_KEY_CREDENTIAL, variable: 'GOOGLE_APPLICATION_CREDENTIALS')
+    }
+    withCredentials(files) {
+        dir('vm-control-tf-jen/terraform') {
+            body()
+        }
+    }
+}
+
+pipeline {
+    agent any
+
+    parameters {
+        choice(name: 'ACTION', choices: ['plan', 'apply', 'destroy'],
+               description: 'plan은 변경 내용만 보여준다. apply와 destroy는 승인 후 실행된다.')
+        string(name: 'GCP_KEY_CREDENTIAL', defaultValue: '', trim: true,
+               description: '서비스 계정 키 자격증명 ID. 비워 두면 Jenkins VM에 연결된 서비스 계정을 쓴다.')
+    }
+
+    options {
+        disableConcurrentBuilds()
+        timeout(time: 1, unit: 'HOURS')
+    }
+
+    environment {
+        TF_IN_AUTOMATION = 'true'
+        TF_INPUT         = 'false'
+    }
+
+    stages {
+        stage('Init') {
+            steps {
+                script {
+                    withGcp {
+                        sh '''
+                            set -eu
+                            terraform version
+                            PROJECT_ID=$(sed -nE 's/^[[:space:]]*project_id[[:space:]]*=[[:space:]]*"([^"]+)".*/\\1/p' "$TFVARS")
+                            [ -n "$PROJECT_ID" ] || { echo "vm-control-tfvars에 project_id가 없습니다."; exit 1; }
+                            terraform init -no-color -reconfigure -backend-config="bucket=${PROJECT_ID}-vm-control-jen-tfstate"
+                            terraform fmt -check -recursive
+                            terraform validate -no-color
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Plan') {
+            steps {
+                script {
+                    withGcp {
+                        def mode = params.ACTION == 'destroy' ? '-destroy' : ''
+                        sh "terraform plan -no-color ${mode} -var-file=\"\$TFVARS\" -out=tfplan"
+                    }
+                }
+            }
+        }
+
+        stage('Apply') {
+            when {
+                beforeInput true
+                expression { params.ACTION in ['apply', 'destroy'] }
+            }
+            options {
+                timeout(time: 30, unit: 'MINUTES')
+            }
+            input {
+                message 'Plan 결과를 확인했습니까? 승인하면 GCP에 반영됩니다.'
+                ok '승인'
+            }
+            steps {
+                script {
+                    withGcp {
+                        // 승인받은 plan 파일을 그대로 적용한다.
+                        sh 'terraform apply -no-color tfplan'
+                        if (params.ACTION == 'apply') {
+                            sh 'echo "페이지 주소: $(terraform output -raw url)"'
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            // plan 파일에는 민감한 값이 들어갈 수 있으므로 남기지 않는다.
+            sh 'rm -f vm-control-tf-jen/terraform/tfplan'
+        }
+    }
+}
