@@ -1,0 +1,14 @@
+project_id = "YOUR_PROJECT_ID"
+region     = "asia-northeast3"
+vm_zone    = "asia-northeast3-b"
+vm_name    = "YOUR_VM_NAME"
+
+iap_members = [
+  "user:YOU@example.com",
+]
+
+# 조직 밖 계정(예: gmail.com)으로 접속하거나 프로젝트에 조직이 없을 때만 지정
+# oauth_client = {
+#   id     = "CLIENT_ID.apps.googleusercontent.com"
+#   secret = "CLIENT_SECRET"
+# }
