@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VM 시작·종료</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f4f5f7; --card:#fff; --fg:#1c2330; --sub:#5b6577; --line:#dfe3ea; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#12151b; --card:#1c212a; --fg:#e8ebf0; --sub:#9aa5b8; --line:#313947; } }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:16px;
+         background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, "Malgun Gothic", sans-serif; }
+  main { width:100%; max-width:440px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px; }
+  h1 { font-size:1.35rem; margin:0; overflow-wrap:anywhere; }
+  #state { display:flex; align-items:center; gap:8px; margin:12px 0 20px; font-weight:600; }
+  #dot { width:12px; height:12px; border-radius:50%; background:#8a93a3; }
+  #dot.on { background:#1f9d55; } #dot.busy { background:#d99000; } 
+  dl { display:grid; grid-template-columns:auto 1fr; gap:6px 16px; margin:0 0 24px; font-size:.92rem; }
+  dt { color:var(--sub); } dd { margin:0; text-align:right; overflow-wrap:anywhere; }
+  .buttons { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  button { font:inherit; font-weight:600; padding:12px; border:0; border-radius:8px; color:#fff; cursor:pointer; }
+  #start { background:#187a42; } #stop { background:#c0322b; }
+  button:disabled { opacity:.35; cursor:not-allowed; }
+  #msg { min-height:1.5em; margin:16px 0 0; font-size:.92rem; }
+  #user { margin:8px 0 0; color:var(--sub); font-size:.85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="name">VM</h1>
+  <div id="state"><span id="dot"></span><span id="status">확인 중</span></div>
+  <dl>
+    <dt>영역</dt><dd id="zone">-</dd>
+    <dt>머신 유형</dt><dd id="machineType">-</dd>
+    <dt>내부 IP</dt><dd id="internalIp">-</dd>
+    <dt>마지막 시작</dt><dd id="lastStart">-</dd>
+    <dt>마지막 종료</dt><dd id="lastStop">-</dd>
+  </dl>
+  <div class="buttons">
+    <button id="start" disabled>시작</button>
+    <button id="stop" disabled>종료</button>
+  </div>
+  <p id="msg" role="status"></p>
+  <p id="user"></p>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const LABEL = { RUNNING:"실행 중", TERMINATED:"종료됨", STOPPING:"종료하는 중", STAGING:"시작하는 중",
+                PROVISIONING:"시작하는 중", SUSPENDED:"일시중지됨", SUSPENDING:"일시중지하는 중", REPAIRING:"복구 중" };
+let pending = null, timer;
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const type = res.headers.get("content-type") || "";
+  if (!type.includes("json")) throw new Error("로그인이 만료되었습니다. 페이지를 새로고침하세요.");
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  let delay = 15000;
+  try {
+    const vm = await api("/api/status");
+    // 요청 직후에는 상태가 아직 바뀌지 않았을 수 있으므로 목표 상태까지 기다린다.
+    if (pending && (vm.status === pending.goal || Date.now() > pending.until)) {
+      $("msg").textContent = vm.status === pending.goal ? "완료되었습니다." : "시간이 오래 걸리고 있습니다. 콘솔에서 확인하세요.";
+      pending = null;
+    }
+    const settled = vm.status === "RUNNING" || vm.status === "TERMINATED";
+    const busy = pending || !settled;
+    $("name").textContent = vm.name;
+    $("status").textContent = LABEL[vm.status] || vm.status;
+    $("dot").className = busy ? "busy" : vm.status === "RUNNING" ? "on" : "";
+    for (const k of ["zone", "machineType", "internalIp"]) $(k).textContent = vm[k] || "-";
+    for (const k of ["lastStart", "lastStop"])
+      $(k).textContent = vm[k] ? new Date(vm[k]).toLocaleString("ko-KR") : "-";
+    $("user").textContent = "로그인: " + vm.user;
+    $("start").disabled = busy || vm.status !== "TERMINATED";
+    $("stop").disabled = busy || vm.status !== "RUNNING";
+    if (busy) delay = 3000;
+  } catch (e) {
+    $("msg").textContent = e.message;
+    $("start").disabled = $("stop").disabled = true;
+  }
+  timer = setTimeout(refresh, delay);
+}
+
+async function act(action, goal, text) {
+  $("start").disabled = $("stop").disabled = true;
+  $("msg").textContent = text;
+  try {
+    await api("/api/" + action, { method:"POST", headers:{ "X-VM-Control":"1" } });
+    pending = { goal, until: Date.now() + 5 * 60000 };
+    refresh();
+  } catch (e) {
+    await refresh();
+    $("msg").textContent = e.message;
+  }
+}
+
+$("start").onclick = () => act("start", "RUNNING", "시작을 요청했습니다.");
+$("stop").onclick = () => {
+  if (confirm($("name").textContent + " VM을 종료할까요?")) act("stop", "TERMINATED", "종료를 요청했습니다.");
+};
+refresh();
+</script>
+</body>
+</html>

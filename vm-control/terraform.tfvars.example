@@ -1,0 +1,8 @@
+project_id = "YOUR_PROJECT_ID"
+region     = "asia-northeast3"
+vm_zone    = "asia-northeast3-b"
+vm_name    = "YOUR_VM_NAME"
+
+iap_members = [
+  "user:YOU@example.com",
+]

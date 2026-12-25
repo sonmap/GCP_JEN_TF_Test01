@@ -1,0 +1,16 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# 환경별 값 (공개 저장소에 올리지 않음)
+*.tfvars
+!*.tfvars.example
+
+# OAuth 클라이언트 설정
+iap_settings.yaml
+client_secret*.json
+
+__pycache__/
